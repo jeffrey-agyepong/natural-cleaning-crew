@@ -17,7 +17,7 @@ const currentPath = Astro.url.pathname;
 
 <header
   class="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur-sm"
-  transition:persist
+  transition:persist="site-header"
 >
   <div class="mx-auto flex max-w-site items-center justify-between px-4 py-3 sm:px-6">
     <!-- Logo -->
@@ -132,89 +132,84 @@ const currentPath = Astro.url.pathname;
 </header>
 
 <script>
-  (() => {
-    const headerEl = document.querySelector('header');
-    const btnEl = document.getElementById('menu-toggle');
-    const menuEl = document.getElementById('mobile-menu');
-    const iconOpenEl = document.getElementById('menu-icon-open');
-    const iconCloseEl = document.getElementById('menu-icon-close');
+  // The header persists across ClientRouter navigations, but this module only
+  // runs once — so everything below looks up the *current* elements each time
+  // and (re)binds on every page load in case the header was ever replaced.
+  const activeClasses = ['bg-primary/10', 'text-primary'];
+  const inactiveDesktop = ['text-text-muted', 'hover:text-text'];
+  const inactiveMobile = ['text-text-muted', 'hover:text-text', 'hover:bg-surface'];
 
-    if (!headerEl || !btnEl || !menuEl || !iconOpenEl || !iconCloseEl) return;
+  const desktopQuery = window.matchMedia('(min-width: 1024px)');
 
-    const header = /** @type {HTMLElement} */ (headerEl);
-    const btn = /** @type {HTMLButtonElement} */ (btnEl);
-    const menu = /** @type {HTMLElement} */ (menuEl);
-    const iconOpen = /** @type {HTMLElement} */ (iconOpenEl);
-    const iconClose = /** @type {HTMLElement} */ (iconCloseEl);
-    if (header.dataset.menuInit === 'true') return;
-    header.dataset.menuInit = 'true';
+  const els = () => ({
+    header: document.querySelector('header'),
+    btn: document.getElementById('menu-toggle'),
+    menu: document.getElementById('mobile-menu'),
+    iconOpen: document.getElementById('menu-icon-open'),
+    iconClose: document.getElementById('menu-icon-close'),
+  });
 
-    const activeClasses = ['bg-primary/10', 'text-primary'];
-    const inactiveDesktop = ['text-text-muted', 'hover:text-text'];
-    const inactiveMobile = ['text-text-muted', 'hover:text-text', 'hover:bg-surface'];
+  function setMenuOpen(nextOpen: boolean) {
+    const { btn, menu, iconOpen, iconClose } = els();
+    if (!btn || !menu || !iconOpen || !iconClose) return;
+    // Hard stop: hamburger/drawer behavior is mobile-only.
+    if (desktopQuery.matches) nextOpen = false;
+    btn.setAttribute('aria-expanded', String(nextOpen));
+    menu.classList.toggle('hidden', !nextOpen);
+    iconOpen.classList.toggle('hidden', nextOpen);
+    iconClose.classList.toggle('hidden', !nextOpen);
+  }
 
-    const isDesktop = () => window.matchMedia('(min-width: 1024px)').matches;
+  function syncActiveLinks() {
+    const { header } = els();
+    if (!header) return;
+    const path = window.location.pathname;
 
-    const setMenuOpen = (nextOpen: boolean) => {
-      // Hard stop: hamburger/drawer behavior is mobile-only.
-      if (isDesktop()) nextOpen = false;
-      btn.setAttribute('aria-expanded', String(nextOpen));
-      menu.classList.toggle('hidden', !nextOpen);
-      iconOpen.classList.toggle('hidden', nextOpen);
-      iconClose.classList.toggle('hidden', !nextOpen);
-    };
-
-    function syncActiveLinks() {
-      const path = window.location.pathname;
-      const desktopLinks = header.querySelectorAll('nav[aria-label="Primary navigation"] a');
-      const mobileLinks = header.querySelectorAll('#mobile-menu nav a');
-
-      desktopLinks.forEach((link) => {
+    const sync = (links: NodeListOf<Element>, inactive: string[]) => {
+      links.forEach((link) => {
         const href = link.getAttribute('href') || '';
         const isActive = href === path || (href !== '/' && path.startsWith(href));
-        link.classList.toggle(activeClasses[0], isActive);
-        link.classList.toggle(activeClasses[1], isActive);
-        link.classList.toggle(inactiveDesktop[0], !isActive);
-        link.classList.toggle(inactiveDesktop[1], !isActive);
+        activeClasses.forEach((c) => link.classList.toggle(c, isActive));
+        inactive.forEach((c) => link.classList.toggle(c, !isActive));
         if (isActive) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
       });
+    };
 
-      mobileLinks.forEach((link) => {
-        const href = link.getAttribute('href') || '';
-        const isActive = href === path || (href !== '/' && path.startsWith(href));
-        link.classList.toggle(activeClasses[0], isActive);
-        link.classList.toggle(activeClasses[1], isActive);
-        link.classList.toggle(inactiveMobile[0], !isActive);
-        link.classList.toggle(inactiveMobile[1], !isActive);
-        link.classList.toggle(inactiveMobile[2], !isActive);
-        if (isActive) link.setAttribute('aria-current', 'page');
-        else link.removeAttribute('aria-current');
+    sync(header.querySelectorAll('nav[aria-label="Primary navigation"] a'), inactiveDesktop);
+    sync(header.querySelectorAll('#mobile-menu nav a'), inactiveMobile);
+  }
+
+  function bindHeader() {
+    const { header, btn, menu } = els();
+    if (!header || !btn || !menu) return;
+
+    // Bind once per header element (a persisted header keeps its listeners).
+    if (header.dataset.menuInit !== 'true') {
+      header.dataset.menuInit = 'true';
+
+      btn.addEventListener('click', () => {
+        if (desktopQuery.matches) return;
+        setMenuOpen(btn.getAttribute('aria-expanded') !== 'true');
+      });
+
+      menu.addEventListener('click', (event) => {
+        const target = event.target;
+        if (target instanceof Element && target.closest('a[href]')) setMenuOpen(false);
       });
     }
 
-    btn.addEventListener('click', () => {
-      if (isDesktop()) return;
-      const isOpen = btn.getAttribute('aria-expanded') === 'true';
-      setMenuOpen(!isOpen);
-    });
-
-    menu.addEventListener('click', (event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (target.closest('a[href]')) setMenuOpen(false);
-    });
-
-    document.addEventListener('astro:before-preparation', () => setMenuOpen(false));
-    document.addEventListener('astro:after-swap', () => {
-      setMenuOpen(false);
-      syncActiveLinks();
-    });
-
-    // Ensure mobile drawer can't stay open if viewport changes to desktop.
-    window.addEventListener('resize', () => setMenuOpen(false));
-
     setMenuOpen(false);
     syncActiveLinks();
-  })();
+  }
+
+  document.addEventListener('astro:before-preparation', () => setMenuOpen(false));
+  document.addEventListener('astro:page-load', bindHeader);
+
+  // Close the drawer only when the viewport actually crosses into desktop.
+  // (A plain resize listener also fires when mobile browsers show/hide the
+  // address bar on scroll, which was snapping the menu shut.)
+  desktopQuery.addEventListener('change', () => setMenuOpen(false));
+
+  bindHeader();
 </script>
